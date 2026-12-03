@@ -16,7 +16,8 @@
 //        session row the creature in that session's state (as the project sidebar's Agents
 //        section does); the creature is the only status sign. A creature also bounces while its
 //        session needs the user (waiting until answered, finished until focused); a space row's
-//        creature bounces only while folded, since its session rows are hidden then. A folded
+//        creature bounces only while folded, since its session rows are hidden then. A right click
+//        on a session row offers Mark as Unread / Mark as Read (AgentUnreadMenuItem). A folded
 //        space shows how many agents it holds. The "+" on a space row shows on hover and starts
 //        an Opus session there (right click: Sonnet). The header's "+" offers the spaces without a session and New
 //        Project…, which creates the project and starts a session in it without leaving the
@@ -281,7 +282,7 @@ private struct CockpitAgentRow: View {
     }
 
     var body: some View {
-        let state = AgentSessionState(session.status, finishedUnseen: session.finishedUnseen)
+        let state = AgentSessionState(session.status, unread: session.isUnread)
         Button {
             viewModel.showCockpitSession(session)
         } label: {
@@ -313,6 +314,7 @@ private struct CockpitAgentRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(SidebarHoverButtonStyle())
+        .contextMenu { AgentUnreadMenuItem(session: session) }
         .help("\(session.displayName), \(state.label)")
         .accessibilityLabel("\(session.displayName), \(state.label)")
         .accessibilityHint(inWindow ? "Brings its window forward" : "Shows this session")

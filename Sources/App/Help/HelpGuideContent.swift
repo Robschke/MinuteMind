@@ -399,7 +399,7 @@ enum HelpGuideContent {
 
         ## The Workspace
 
-        - **Agents** in the project's sidebar: every open Claude session of the project, its creature showing the state: typing while it works, waving while it waits for you, the error face when it stopped with an error, a thumb up with a green check when it finished and you have not opened it since, asleep while it is idle. Click one to open it in the Workspace.
+        - **Agents** in the project's sidebar: every open Claude session of the project, its creature showing the state: typing while it works, waving while it waits for you, the error face when it stopped with an error, a thumb up with a green check when it finished and you have not opened it since, asleep while it is idle. Click one to open it in the Workspace. Right click one and choose Mark as Unread to come back to it later: it shows the thumb up again until you next open it (Mark as Read takes the mark off).
         - **Files** in the project's sidebar: browse, drag to move (Option copies), rename, New File / New Folder, Duplicate, Copy Path, Move to Trash (Cmd+Delete). meetings/, recordings/, knowledge/ and CLAUDE.md stay in place. The folder button beside Files shows the folder in Finder.
         - **Editor:** click a file to open it (from any section, it switches to Workspace), with syntax colours, a Markdown preview, images and PDFs. Changes save by themselves; double click opens a file in its usual app.
         - **Claude Code:** up to six sessions per project in tabs (the sparkle button or Cmd+N, File > New Claude Session; right click the sparkle for Sonnet instead of Opus; in a Claude window Cmd+N adds a tab there), plus plain terminals (Shift+Opt+Cmd+N). Opt+Cmd+Left/Right switches sessions. Each pane's frame shows its state: blue working, orange waiting for you, green done, red error.
@@ -411,6 +411,8 @@ enum HelpGuideContent {
         Cockpit in the Home sidebar is for working with agents across projects. Its sidebar lists every project with a running Claude session and that project's sessions below it, each with the project's creature showing its state; the page shows the chosen project's Claude tabs and splits, without files or jobs. Click a session to work in it, click a project to see its tabs, and click the arrow beside a project to fold it.
 
         A creature jumps while its session needs you: until you answer a session that waits for you, and until you open a session that has finished. A folded project's creature jumps when one of its sessions does. With Reduce Motion on, nothing jumps.
+
+        Right click a session and choose Mark as Unread to remember to come back to it: it shows the thumb up and jumps like a finished session until you next open it. Marking the session you are looking at keeps the mark until you have switched away and open it again. Mark as Read takes the mark off. The same menu is on the sessions under Agents in a project's sidebar.
 
         - **+ on a project** (shown when the pointer is over it): starts another Claude session there; right click for Sonnet.
         - **+ at the top:** starts a session in a project that has none yet, or creates a new project with New Project... and starts one in it. You stay in the cockpit.

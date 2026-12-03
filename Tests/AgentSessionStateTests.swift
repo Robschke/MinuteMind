@@ -25,13 +25,19 @@ struct AgentSessionStateTests {
     func idle() {
         #expect(AgentSessionState(.idle) == .idle)
         #expect(AgentSessionState(.done) == .idle)
-        #expect(AgentSessionState(.done, finishedUnseen: false) == .idle)
+        #expect(AgentSessionState(.done, unread: false) == .idle)
     }
 
     @Test("A finished turn not looked at yet is finished")
     func finished() {
-        #expect(AgentSessionState(.done, finishedUnseen: true) == .finished)
-        #expect(AgentSessionState(.working, finishedUnseen: true) == .working)
+        #expect(AgentSessionState(.done, unread: true) == .finished)
+        #expect(AgentSessionState(.working, unread: true) == .working)
+    }
+
+    @Test("An idle session marked unread shows as finished, waiting still wins")
+    func markedUnread() {
+        #expect(AgentSessionState(.idle, unread: true) == .finished)
+        #expect(AgentSessionState(.waiting, unread: true) == .waiting)
     }
 }
 
@@ -47,6 +53,12 @@ struct AgentCreatureMoodTests {
     func finished() {
         #expect(AgentCreatureMood.mood([(.done, true)]) == .thumbsUp)
         #expect(AgentCreatureMood.mood([(.done, false)]) == .sleeping)
+    }
+
+    @Test("An idle session marked unread shows the thumb up, waiting still wins")
+    func markedUnread() {
+        #expect(AgentCreatureMood.mood([(.idle, true)]) == .thumbsUp)
+        #expect(AgentCreatureMood.mood([(.waiting, true)]) == .waiting)
     }
 
     @Test("Working types, waiting waves, error shows the error face")

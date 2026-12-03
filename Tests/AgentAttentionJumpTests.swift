@@ -11,20 +11,25 @@ import Testing
 struct AgentAttentionTests {
     @Test("Waiting and error need the user until answered")
     func waiting() {
-        #expect(AgentAttention.needsUser(status: .waiting, finishedUnseen: false))
-        #expect(AgentAttention.needsUser(status: .error, finishedUnseen: false))
+        #expect(AgentAttention.needsUser(status: .waiting, unread: false))
+        #expect(AgentAttention.needsUser(status: .error, unread: false))
     }
 
     @Test("A finished turn needs the user only while unseen")
     func finished() {
-        #expect(AgentAttention.needsUser(status: .done, finishedUnseen: true))
-        #expect(!AgentAttention.needsUser(status: .done, finishedUnseen: false))
+        #expect(AgentAttention.needsUser(status: .done, unread: true))
+        #expect(!AgentAttention.needsUser(status: .done, unread: false))
+    }
+
+    @Test("An idle session marked unread needs the user")
+    func markedUnread() {
+        #expect(AgentAttention.needsUser(status: .idle, unread: true))
     }
 
     @Test("Working and idle sessions do not")
     func quiet() {
-        #expect(!AgentAttention.needsUser(status: .working, finishedUnseen: false))
-        #expect(!AgentAttention.needsUser(status: .idle, finishedUnseen: false))
+        #expect(!AgentAttention.needsUser(status: .working, unread: false))
+        #expect(!AgentAttention.needsUser(status: .idle, unread: false))
     }
 }
 
