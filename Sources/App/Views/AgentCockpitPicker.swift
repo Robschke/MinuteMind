@@ -183,7 +183,7 @@ struct AgentCockpitPicker: View {
         guard !sessions.isEmpty else { return "No agents" }
         let count = sessions.count == 1 ? "1 agent" : "\(sessions.count) agents"
         let waiting = sessions.filter {
-            AgentSessionState($0.status, finishedUnseen: $0.finishedUnseen) == .waiting
+            AgentSessionState($0.status, unread: $0.isUnread) == .waiting
         }.count
         return waiting > 0 ? "\(count), \(waiting) waiting" : "\(count) running"
     }

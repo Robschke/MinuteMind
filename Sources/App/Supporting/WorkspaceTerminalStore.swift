@@ -29,6 +29,9 @@
 //        process. A session that starts waiting while it is not focused is announced to VoiceOver.
 //        A turn that finishes while its tab is not focused in the key window is `finishedUnseen`
 //        until the user focuses it, so Home and the Agents list can hold the done sign until then.
+//        The user can also mark a Claude session unread (`markedUnread`, sidebar menus); it then
+//        shows the same sign until focus arrives. A mark on the session the user looks at waits
+//        for them to leave and come back (`wasFocused`), else it would vanish at the next poll.
 //        Restart replaces a session's view with a fresh one: SwiftTerm refuses to start a second
 //        process while one runs, and with `exec zsh` there always is one.
 //        The terminal follows the theme's background with SF Mono 12; text and ANSI colours come
@@ -94,6 +97,12 @@ final class WorkspaceTerminalSession: Identifiable {
     /// The turn finished while the user was not looking at this session, and they have not
     /// focused it since. Only ever true while `status` is done.
     fileprivate(set) var finishedUnseen = false
+    /// The user marked the session unread (sidebar menu). It shows as a finished turn while
+    /// nothing more urgent is going on, until the user focuses it again.
+    fileprivate(set) var markedUnread = false
+    /// Whether the session was focused at the last status poll (or when it was marked unread),
+    /// so a mark is cleared only when focus arrives, not while the user stays on it.
+    @ObservationIgnored fileprivate var wasFocused = false
     fileprivate(set) var foreground: WorkspaceTerminalStore.Foreground
     /// Plain terminals: the program in front when it is not the shell ("vim", "npm"), else nil.
     fileprivate(set) var program: String?
@@ -124,6 +133,10 @@ final class WorkspaceTerminalSession: Identifiable {
     }
 
     var isTerminal: Bool { kind.isTerminal }
+
+    /// Unread: a turn finished unseen, or the user marked the session unread. Shown as the
+    /// finished sign (thumb up, bounce) while the session is done or idle.
+    var isUnread: Bool { finishedUnseen || markedUnread }
 
     /// The Claude Code model alias ("opus", "sonnet"); nil for a plain terminal.
     var model: String? {
@@ -382,6 +395,20 @@ final class WorkspaceTerminalStore {
         focusedAt[sessionID] = Date()
     }
 
+    /// Marks a Claude session unread, as a reminder to come back to it. Marking the session the
+    /// user looks at keeps the mark until they have left it and focus it again.
+    func markUnread(_ session: WorkspaceTerminalSession) {
+        guard !session.isTerminal else { return }
+        session.wasFocused = isFocused(session)
+        session.markedUnread = true
+    }
+
+    /// Clears both the user's mark and an unseen finished turn.
+    func markRead(_ session: WorkspaceTerminalSession) {
+        session.markedUnread = false
+        session.finishedUnseen = false
+    }
+
     /// When the session was last focused this launch; nil: never.
     func lastFocused(_ sessionID: UUID) -> Date? { focusedAt[sessionID] }
 
@@ -583,6 +610,9 @@ final class WorkspaceTerminalStore {
             // unseen until its tab is focused in the key window.
             let unseen = status == .done && !focused && (justFinished || session.finishedUnseen)
             if session.finishedUnseen != unseen { session.finishedUnseen = unseen }
+            // A mark from the user goes when focus arrives, never while the user stays on it.
+            if session.markedUnread, focused, !session.wasFocused { session.markedUnread = false }
+            session.wasFocused = focused
         }
     }
 

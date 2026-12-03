@@ -6,14 +6,18 @@
 //               Sources/App/Supporting/TerminalSessionStatus.swift (the five statuses folded
 //               into four here), Sources/App/Components/AgentStatusCreatureView.swift (creature),
 //               Sources/App/ViewModels/AppViewModel+Navigation.swift (setProjectTab)
-// Used by: Sources/App/Views/ProjectContextSidebar.swift
+// Used by: Sources/App/Views/ProjectContextSidebar.swift, Sources/App/Views/AgentCockpitSidebar.swift
+//          (AgentSessionState, AgentUnreadMenuItem)
 // Notes: Agents are Claude sessions only; plain terminals are left out, as for the desktop
 //        companion (`WorkspaceTerminalStore.claudeSessions`).
 //        The creature is the only status sign in a row (typing, waving, thumb up with a check,
 //        error face; AgentStatusCreatureView); tooltip and VoiceOver name the state.
 //        `AgentSessionState` folds `TerminalSessionStatus`'s five into four for that label:
 //        error counts as waiting (it needs the user, as `CompanionCastMember.needsUser` has it),
-//        done is finished while unseen (`finishedUnseen`) and idle once the user looked at it.
+//        done is finished while unread (`isUnread`: finished unseen, or marked unread by the user)
+//        and idle once the user looked at it; an idle session marked unread is finished too.
+//        A right click offers Mark as Unread / Mark as Read (`AgentUnreadMenuItem`, also used by
+//        the cockpit's sidebar).
 //        The list shows up to `maxVisibleRows` rows and scrolls beyond that, so the file tree
 //        below keeps its room.
 //        A click on a session of the workspace's own strip also brings a minimized Claude back
@@ -31,12 +35,13 @@ enum AgentSessionState: Equatable {
     case finished
     case idle
 
-    init(_ status: TerminalSessionStatus, finishedUnseen: Bool = false) {
+    /// `unread`: a turn finished unseen or the user marked the session unread
+    /// (`WorkspaceTerminalSession.isUnread`); it shows as finished unless the session works or waits.
+    init(_ status: TerminalSessionStatus, unread: Bool = false) {
         switch status {
         case .working: self = .working
         case .waiting, .error: self = .waiting
-        case .done: self = finishedUnseen ? .finished : .idle
-        case .idle: self = .idle
+        case .done, .idle: self = unread ? .finished : .idle
         }
     }
 
@@ -46,6 +51,22 @@ enum AgentSessionState: Equatable {
         case .waiting: "waiting for input"
         case .finished: "finished"
         case .idle: "idle"
+        }
+    }
+}
+
+/// The right-click item of an agent row: Mark as Unread, or Mark as Read while it is unread.
+/// Shared by this section and the cockpit's sidebar.
+struct AgentUnreadMenuItem: View {
+    let session: WorkspaceTerminalSession
+    @Environment(AppViewModel.self) private var viewModel
+
+    var body: some View {
+        let terminals = viewModel.workspaceTerminals
+        if session.isUnread {
+            Button("Mark as Read") { terminals.markRead(session) }
+        } else {
+            Button("Mark as Unread") { terminals.markUnread(session) }
         }
     }
 }
@@ -98,7 +119,7 @@ struct ProjectAgentsSection: View {
     }
 
     private func row(_ session: WorkspaceTerminalSession) -> some View {
-        let state = AgentSessionState(session.status, finishedUnseen: session.finishedUnseen)
+        let state = AgentSessionState(session.status, unread: session.isUnread)
         return Button {
             open(session)
         } label: {
@@ -118,6 +139,7 @@ struct ProjectAgentsSection: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(SidebarHoverButtonStyle())
+        .contextMenu { AgentUnreadMenuItem(session: session) }
         .help("\(session.displayName), \(state.label)")
         .accessibilityLabel("\(session.displayName), \(state.label)")
         .accessibilityHint("Shows this session in the workspace")

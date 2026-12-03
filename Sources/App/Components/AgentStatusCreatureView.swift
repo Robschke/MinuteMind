@@ -26,11 +26,12 @@
 import SwiftUI
 
 enum AgentCreatureMood {
-    /// One mood for a project's sessions; `finishedUnseen` marks a done turn not looked at yet.
-    static func mood(_ sessions: [(status: TerminalSessionStatus, finishedUnseen: Bool)]) -> MascotMood {
+    /// One mood for a project's sessions; `unread` marks a done turn not looked at yet, or a
+    /// session the user marked unread (`WorkspaceTerminalSession.isUnread`).
+    static func mood(_ sessions: [(status: TerminalSessionStatus, unread: Bool)]) -> MascotMood {
         var signals = MascotMood.Signals()
         signals.claudeStatuses = sessions.map(\.status)
-        signals.isCelebrating = sessions.contains { $0.status == .done && $0.finishedUnseen }
+        signals.isCelebrating = sessions.contains { ($0.status == .done || $0.status == .idle) && $0.unread }
         switch MascotMood.resolve(signals) {
         case .celebrating: return .thumbsUp
         case .idle: return sessions.isEmpty ? .idle : .sleeping
@@ -50,7 +51,7 @@ struct AgentStatusCreatureView: View {
 
     var body: some View {
         let look = viewModel.projectAvatar(for: projectID)
-        let mood = AgentCreatureMood.mood(sessions.map { (status: $0.status, finishedUnseen: $0.finishedUnseen) })
+        let mood = AgentCreatureMood.mood(sessions.map { (status: $0.status, unread: $0.isUnread) })
         AgentCreature(avatar: look.avatar, color: look.color, mood: mood, pixelSize: pixelSize, animated: !reduceMotion)
             .accessibilityHidden(true)
     }
