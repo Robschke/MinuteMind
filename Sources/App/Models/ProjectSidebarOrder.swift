@@ -13,7 +13,7 @@
 //        Ordering open projects by their opening time rather than "now" keeps the list stable:
 //        several open projects would otherwise tie and swap places on every refresh.
 //        The times live in UserDefaults (`mm.projectAgentActivity`), not in projects.json: they
-//        are this Mac's usage, not project data, and sessions do not survive a relaunch anyway.
+//        are this Mac's usage, not project data.
 
 import Foundation
 

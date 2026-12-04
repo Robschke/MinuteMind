@@ -8,11 +8,14 @@
 //               Sources/App/Supporting/TerminalSessionStatus.swift (status from hooks),
 //               Sources/App/Supporting/ClaudeSessionRequest.swift (what a session asks, answers),
 //               Sources/App/ViewModels/AppViewModel.swift (workspaceLaunch(for:kind:)),
-//               Sources/App/Components/ThemeFonts.swift (the theme's terminal font)
+//               Sources/App/Components/ThemeFonts.swift (the theme's terminal font),
+//               Sources/App/Store/OpenChatsStore.swift (open chats saved and restored)
 // Used by: Sources/App/Views/ProjectWorkspaceView.swift, Sources/App/Views/WorkspaceTerminalPane.swift,
 //          Sources/App/Views/WorkspaceClaudeWindowView.swift, Sources/App/Views/ClaudeAssistantWindowView.swift,
 //          Sources/App/Supporting/TerminalTabDragController.swift (drop zones and targets)
-//          Sources/App/ViewModels/AppViewModel+ProjectAgentActivity.swift (Claude sessions opening and closing)
+//          Sources/App/ViewModels/AppViewModel+ProjectAgentActivity.swift (Claude sessions opening and closing),
+//          Sources/App/ViewModels/AppViewModel+OpenChats.swift (restore at launch), Sources/App/MinuteMindApp.swift
+//          (save at quit)
 // Notes: SwiftUI rebuilds NSViewRepresentables freely; the terminal views (and with them the child
 //        processes) therefore live here, and the representable only re-parents them.
 //        Strips (user request 2026-10-13, see WorkspaceTerminalLayout): a project's workspace pane
@@ -21,8 +24,14 @@
 //        (design review: tear-offs must not get around the limit). Sessions are numbered with the
 //        lowest free number in their root ("Claude 2" is reused after it closes) and carry the
 //        title Claude Code sets (OSC). A root starts its first session by itself once per launch;
-//        after the user closed or moved them all it stays empty until asked. Sessions are not
-//        restored across app launches.
+//        after the user closed or moved them all it stays empty until asked.
+//        Open chats across launches (OpenChatsStore.swift): every Claude tab starts under a
+//        session ID chosen here (`--session-id`) and follows the one its hooks report, so the
+//        open chats can be saved (checked every `chatSaveInterval` polls, on closing a chat and
+//        at quit) and opened again at the next launch with `claude --resume`. Until that restore
+//        ran, roots shown at launch hold back their first session. Restored chats do not count
+//        as newly opened for the sidebar's Recently used order. Plain terminals, windows and
+//        splits are not restored.
 //        Status: every session gets its own MM_TERMINAL_STATUS file (in `terminal-status/`,
 //        cleared at launch, deleted on close) written by Claude Code hooks; a 1 s timer reads it
 //        together with output, input and bell times (TerminalStatusTracker) and the foreground
@@ -117,6 +126,14 @@ final class WorkspaceTerminalSession: Identifiable {
     /// prompt's notification overwrites the request in the file), for the companion's chat card.
     @ObservationIgnored fileprivate var latestPayload: Data?
     @ObservationIgnored fileprivate var requestPayload: Data?
+    /// Claude Code's session ID of the conversation in the tab: chosen at start (or the resumed
+    /// one) and followed through the hooks when `/clear` or `/resume` switch it. Nil for plain
+    /// terminals.
+    @ObservationIgnored fileprivate var claudeSessionID: String?
+    /// Where Claude Code keeps that conversation, from the hooks.
+    @ObservationIgnored fileprivate var transcriptPath: String?
+    /// The transcript exists: something was said, so the chat can be resumed after a relaunch.
+    @ObservationIgnored fileprivate var hasConversation = false
 
     /// What the session asks of the user right now, nil while it works or idles.
     var request: ClaudeSessionRequest? {
@@ -222,6 +239,14 @@ final class WorkspaceTerminalStore {
     private var sessionsByID: [UUID: WorkspaceTerminalSession] = [:]
     /// Roots that started their first session this launch (they never auto-start again).
     private var autoStarted: Set<UUID> = []
+    /// True from launch until the chats of the last launch are restored; roots shown meanwhile
+    /// wait with their first session (`deferredRoots`), so they do not get one on top.
+    private var restorePending = false
+    @ObservationIgnored private var deferredRoots: [(rootID: UUID, projectID: UUID, launch: Launcher)] = []
+    /// Where the open chats are saved; nil (test processes, and until the restore ran) saves nothing.
+    @ObservationIgnored private var openChatsStore: OpenChatsStore?
+    /// Status polls since the open chats were last checked for changes.
+    @ObservationIgnored private var ticksSinceChatSave = 0
     /// Where a dragged tab would land, highlighted while the pointer is over it.
     var dropTarget: DropTarget?
     /// Where a window opened for a torn-off tab goes (screen coordinates), taken by the window.
@@ -319,9 +344,15 @@ final class WorkspaceTerminalStore {
     // MARK: - Sessions
 
     /// Creates a root strip and, the first time this launch, its first (Opus) session. Call outside `body`.
-    func ensureSession(in rootID: UUID, projectID: UUID, launch: Launcher) {
+    func ensureSession(in rootID: UUID, projectID: UUID, launch: @escaping Launcher) {
         layout.ensureRoot(rootID, projectID: projectID)
         guard !autoStarted.contains(rootID) else { return }
+        if restorePending {
+            if !deferredRoots.contains(where: { $0.rootID == rootID }) {
+                deferredRoots.append((rootID, projectID, launch))
+            }
+            return
+        }
         autoStarted.insert(rootID)
         if sessions(rootedAt: rootID).isEmpty { addSession(in: rootID, kind: .claude(model: "opus"), launch: launch) }
     }
@@ -360,7 +391,11 @@ final class WorkspaceTerminalStore {
         try? FileManager.default.removeItem(at: session.statusFile)
         layout.remove(sessionID)
         focusedAt[sessionID] = nil
-        if !session.isTerminal { onClaudeSessionClosed?(session.projectID) }
+        if !session.isTerminal {
+            onClaudeSessionClosed?(session.projectID)
+            // A chat the user closed must not come back, even if the app ends before the next check.
+            saveOpenChats()
+        }
     }
 
     /// Ends whatever runs in the session and starts it again (Claude, or a fresh shell) in a
@@ -418,6 +453,103 @@ final class WorkspaceTerminalStore {
         session.view.window?.makeKeyAndOrderFront(nil)
         session.view.window?.makeFirstResponder(session.view)
         setFocused(session.id)
+    }
+
+    // MARK: - Open chats across launches
+
+    /// Status polls (seconds) between checks whether the open chats changed and need saving.
+    static let chatSaveInterval = 5
+
+    /// Holds back the first session of every root shown before `restore` ran.
+    func beginRestore() {
+        restorePending = true
+    }
+
+    /// Opens the chats of the last launch (OpenChatsRestore), each in its root's own strip in
+    /// the saved order, focuses the selected one per root, then lets roots shown meanwhile start
+    /// their first session if they got none. From then on the open chats are saved to `store`.
+    /// `launcher` gives the launch for a project, nil when it no longer exists.
+    func restore(
+        _ items: [OpenChatsRestore.Item], launcher: (UUID) -> Launcher?, savingTo store: OpenChatsStore
+    ) {
+        var focusByRoot: [UUID: UUID] = [:]
+        for item in items {
+            let chat = item.chat
+            guard let launch = launcher(chat.projectID) else { continue }
+            let kind = WorkspaceTerminalSession.Kind.claude(model: chat.model)
+            layout.ensureRoot(chat.rootID, projectID: chat.projectID)
+            guard canAddSession(in: chat.rootID, kind: kind) else { continue }
+            let used = Set(sessions(rootedAt: chat.rootID).filter { !$0.isTerminal }.map(\.number))
+            let number = chat.number < 1 || used.contains(chat.number) ? Self.nextNumber(used: used) : chat.number
+            let session = WorkspaceTerminalSession(number: number, kind: kind, projectID: chat.projectID, view: makeView())
+            session.customName = chat.customName
+            session.markedUnread = chat.unread
+            if item.resumeSessionID != nil {
+                // The title belongs to the resumed conversation; a new one waits for its own.
+                session.title = chat.title
+                session.transcriptPath = chat.transcriptPath
+                session.hasConversation = true
+            }
+            attachDelegate(to: session)
+            start(session, launch: launch(kind), resume: item.resumeSessionID,
+                  notice: item.conversationLost ? OpenChatsRestore.lostConversationNotice : nil)
+            sessionsByID[session.id] = session
+            layout.append(session.id, to: chat.rootID)
+            autoStarted.insert(chat.rootID)
+            if chat.selected || focusByRoot[chat.rootID] == nil { focusByRoot[chat.rootID] = session.id }
+        }
+        for sessionID in focusByRoot.values { layout.setFocused(sessionID) }
+        openChatsStore = store
+        restorePending = false
+        let deferred = deferredRoots
+        deferredRoots = []
+        for root in deferred { ensureSession(in: root.rootID, projectID: root.projectID, launch: root.launch) }
+        saveOpenChats()
+    }
+
+    /// The open Claude chats (plain terminals left out), per root its own strip first, then its
+    /// windows', roots in a fixed order so an unchanged set compares equal.
+    func openChats() -> [OpenChat] {
+        let roots = layout.groups.values.filter { !$0.isWindow }.sorted { $0.id.uuidString < $1.id.uuidString }
+        var chats: [OpenChat] = []
+        for root in roots {
+            let all = layout.sessionIDs(rootedAt: root.id).compactMap { sessionsByID[$0] }.filter { !$0.isTerminal }
+            // The root strip's focused tab, else the first window's.
+            let focused = ([root] + windows(rootedAt: root.id)).lazy
+                .compactMap(\.focusedID).first { id in all.contains { $0.id == id } }
+            for session in all {
+                guard let model = session.model else { continue }
+                chats.append(OpenChat(
+                    rootID: root.id, projectID: session.projectID, number: session.number, model: model,
+                    claudeSessionID: session.claudeSessionID, transcriptPath: session.transcriptPath,
+                    hasConversation: session.hasConversation, title: session.title,
+                    customName: session.customName, unread: session.isUnread, selected: session.id == focused))
+            }
+        }
+        return chats
+    }
+
+    /// Writes the open chats when they changed (every few seconds, on closing a chat and at quit).
+    func saveOpenChats() {
+        ticksSinceChatSave = 0
+        guard let openChatsStore else { return }
+        for session in sessionsByID.values where !session.isTerminal && !session.hasConversation {
+            if let path = session.transcriptPath, FileManager.default.fileExists(atPath: path) {
+                session.hasConversation = true
+            }
+        }
+        openChatsStore.save(openChats())
+    }
+
+    /// The tab now holds the conversation a hook reported (a `/clear` or `/resume` switches it).
+    private func follow(_ conversation: HookConversation, in session: WorkspaceTerminalSession) {
+        if conversation.sessionID != session.claudeSessionID {
+            session.claudeSessionID = conversation.sessionID
+            session.transcriptPath = conversation.transcriptPath
+            session.hasConversation = false
+        } else if let path = conversation.transcriptPath {
+            session.transcriptPath = path
+        }
     }
 
     // MARK: - Windows
@@ -614,6 +746,8 @@ final class WorkspaceTerminalStore {
             if session.markedUnread, focused, !session.wasFocused { session.markedUnread = false }
             session.wasFocused = focused
         }
+        ticksSinceChatSave += 1
+        if ticksSinceChatSave >= Self.chatSaveInterval { saveOpenChats() }
     }
 
     private func isFocused(_ session: WorkspaceTerminalSession) -> Bool {
@@ -631,6 +765,9 @@ final class WorkspaceTerminalStore {
         session.hookDate = modified
         session.hookStatus = TerminalSessionStatus.fromHookPayload(data)
         session.latestPayload = data
+        if !session.isTerminal, let conversation = HookConversation(payload: data) {
+            follow(conversation, in: session)
+        }
         if ClaudeSessionRequest.isRequestPayload(data) {
             session.requestPayload = data
         } else if ClaudeSessionRequest.endsRequest(data) {
@@ -756,11 +893,31 @@ final class WorkspaceTerminalStore {
         session.view.processDelegate = delegate
     }
 
-    private func start(_ session: WorkspaceTerminalSession, launch: AppViewModel.ClaudeLaunch) {
+    /// Starts the tab's process. A Claude tab resumes `resume` or starts a new conversation under
+    /// a fresh session ID; the launch command reads both from the environment
+    /// (`MM_CLAUDE_SESSION_ARGS`, `MM_CLAUDE_NOTICE`, see AppViewModel.claudeLaunch).
+    private func start(
+        _ session: WorkspaceTerminalSession, launch: AppViewModel.ClaudeLaunch,
+        resume: String? = nil, notice: String? = nil
+    ) {
+        let own = ["MM_TERMINAL_STATUS=", "MM_CLAUDE_SESSION_ARGS=", "MM_CLAUDE_NOTICE="]
+        // The app's own environment may carry these when it was started from one of its terminals.
+        var environment = launch.environment.filter { entry in !own.contains { entry.hasPrefix($0) } }
+        environment.append("MM_TERMINAL_STATUS=\(session.statusFile.path)")
+        if !session.isTerminal {
+            let newID = UUID().uuidString.lowercased()
+            if resume == nil {
+                session.transcriptPath = nil
+                session.hasConversation = false
+            }
+            session.claudeSessionID = resume ?? newID
+            environment.append("MM_CLAUDE_SESSION_ARGS=\(OpenChat.launchArguments(resume: resume, newSessionID: newID))")
+            if let notice { environment.append("MM_CLAUDE_NOTICE=\(notice)") }
+        }
         session.view.startProcess(
             executable: launch.executable,
             args: launch.arguments,
-            environment: launch.environment + ["MM_TERMINAL_STATUS=\(session.statusFile.path)"],
+            environment: environment,
             execName: (launch.executable as NSString).lastPathComponent,
             currentDirectory: launch.repo.path)
     }

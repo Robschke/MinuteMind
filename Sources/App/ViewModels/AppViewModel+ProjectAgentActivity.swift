@@ -5,8 +5,9 @@
 //               claudeSessions)
 // Used by: Sources/App/Views/ProjectsSidebarView.swift (sidebarProjects),
 //          Sources/App/MinuteMindApp.swift (recordClaudeSessionsEndedAtQuit)
-// Notes: Sessions are not restored across launches, so quitting with sessions open counts as
-//        closing them then; otherwise those projects would keep only the time their session opened.
+// Notes: Quitting with sessions open counts as closing them then; otherwise a project whose
+//        chats do not come back at the next launch (AppViewModel+OpenChats.swift) would keep only
+//        the time its session opened. Restored chats keep their project's opening time.
 
 import Foundation
 
@@ -37,7 +38,7 @@ extension AppViewModel {
         }
     }
 
-    /// Called when the app quits: open sessions end with it.
+    /// Called when the app quits: open sessions end with it (restored ones count as open again).
     func recordClaudeSessionsEndedAtQuit() {
         let open = openClaudeProjectIDs
         guard !open.isEmpty else { return }

@@ -147,6 +147,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
     func applicationWillTerminate(_ notification: Notification) {
         viewModel?.projectStore.flushPendingSaves()
+        // The chats open now open again at the next launch (AppViewModel+OpenChats.swift).
+        viewModel?.workspaceTerminals.saveOpenChats()
         viewModel?.recordClaudeSessionsEndedAtQuit()
     }
 
