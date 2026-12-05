@@ -8,6 +8,11 @@
 //        put on one timeline (ChannelAlignment). ScreenCaptureKit stamps buffers on the host
 //        clock, the clock ProcessInfo.systemUptime reads; a stamp far from the arrival time is
 //        distrusted and the arrival time is used instead.
+//        Threads: buffers arrive on `sampleQueue`, start and stop run on the main actor. The writer
+//        state (`assetWriter`, `assetWriterInput`, `hasStartedSession`, `hasReportedWriterFailure`)
+//        is only read and written on `sampleQueue`; stop takes the writer away there before
+//        marking it finished, since removing the stream output does not stop a callback already
+//        under way, and an append after `markAsFinished` raises and ends the app.
 
 import AVFoundation
 import Foundation
@@ -106,11 +111,14 @@ final class SystemAudioRecorder: NSObject {
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: sampleQueue)
 
-        assetWriter = writer
-        assetWriterInput = writerInput
+        // Writer state belongs to the sample queue (see the header); set it there.
+        sampleQueue.sync {
+            assetWriter = writer
+            assetWriterInput = writerInput
+            hasStartedSession = false
+            hasReportedWriterFailure = false
+        }
         self.stream = stream
-        hasStartedSession = false
-        hasReportedWriterFailure = false
         forgetFirstSample()
 
         try await stream.startCapture()
@@ -119,7 +127,6 @@ final class SystemAudioRecorder: NSObject {
     @MainActor
     func stopRecording() async {
         setLevel(0)
-        guard stream != nil || assetWriter != nil else { return }
 
         if let stream {
             try? stream.removeStreamOutput(self, type: .audio)
@@ -127,18 +134,21 @@ final class SystemAudioRecorder: NSObject {
         }
         stream = nil
 
-        guard let writer = assetWriter else {
+        // Take the writer away on the sample queue: a buffer callback already under way finishes
+        // its append first, later ones find no writer. Only then may the input be marked finished;
+        // an append after markAsFinished raises an Objective-C exception and ends the app.
+        let (writer, input) = sampleQueue.sync { () -> (AVAssetWriter?, AVAssetWriterInput?) in
+            let taken = (assetWriter, assetWriterInput)
+            assetWriter = nil
             assetWriterInput = nil
             hasStartedSession = false
-            assetWriter = nil
-            return
+            return taken
         }
+        // Finishing is only allowed while writing: with no buffer ever received (unknown) or a
+        // failed writer there is nothing to finish, and AVAssetWriter raises on the call.
+        guard let writer, writer.status == .writing else { return }
 
-        assetWriterInput?.markAsFinished()
-        assetWriterInput = nil
-        hasStartedSession = false
-        assetWriter = nil
-
+        input?.markAsFinished()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             writer.finishWriting {
                 if let error = writer.error {
