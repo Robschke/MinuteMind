@@ -712,6 +712,7 @@ final class AppViewModel {
         setupFileWatching()
         setupRecordingErrorHandlers()
         setupProjectAgentActivity()
+        setupOpenChats(baseDirectory: store.baseDirectory)
 
         // TranscriptionQueue and AutomationCoordinator take `self` — must be set after all stored properties.
         transcriptionQueue.setAppViewModel(self)
@@ -1351,7 +1352,11 @@ final class AppViewModel {
             let reportExit = #"rc=$?; [ -n "$MM_TERMINAL_STATUS" ] && printf '{"hook_event_name":"ClaudeExited","exit_code":%d}' "$rc" > "$MM_TERMINAL_STATUS""#
             // `--` ends the options, so --mcp-config (which takes several values) never swallows the prompt.
             let prompt = initialPrompt.map { " -- \(Self.shellQuote($0))" } ?? ""
-            command = "\(Self.shellQuote(claude.executableURL.path)) --model \(Self.shellQuote(model)) --mcp-config \(Self.shellQuote(config.path)) --settings \(Self.shellQuote(hooks.path))\(prompt); \(reportExit); exec /bin/zsh -l"
+            // The terminal store sets the conversation flags (`--session-id <new>` or `--resume
+            // <id>`, split by zsh's `${=...}`, nothing when unset) and, for a restored chat whose
+            // conversation is gone, a line to show first (WorkspaceTerminalStore.start).
+            let notice = #"[ -n "$MM_CLAUDE_NOTICE" ] && printf '%s\n\n' "$MM_CLAUDE_NOTICE"; "#
+            command = "\(notice)\(Self.shellQuote(claude.executableURL.path)) --model \(Self.shellQuote(model)) ${=MM_CLAUDE_SESSION_ARGS} --mcp-config \(Self.shellQuote(config.path)) --settings \(Self.shellQuote(hooks.path))\(prompt); \(reportExit); exec /bin/zsh -l"
         } else {
             command = "printf 'Claude Code is not installed.\\nInstall it from https://claude.com/code, run claude once to log in, then use Restart Claude.\\n\\n'; exec /bin/zsh -l"
         }

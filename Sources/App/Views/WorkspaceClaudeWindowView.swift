@@ -12,8 +12,8 @@
 //        Each window shows one strip of WorkspaceTerminalStore's layout. Closing the window sends
 //        its tabs back to the strip they came from; when its last tab is closed or moved away the
 //        strip disappears and the window closes itself. It never starts a session on its own:
-//        a window restored by macOS after a relaunch finds no strip (sessions are not restored)
-//        and closes. A new window takes the frame the drag left in `pendingWindowFrames`, except
+//        a window restored by macOS after a relaunch finds no strip (windows are not restored;
+//        their chats come back in the strip they descend from) and closes. A new window takes the frame the drag left in `pendingWindowFrames`, except
 //        while the app is in full screen (the window then opens in full screen and keeps it).
 //        Plain terminal tabs (2026-10-13) live here too; with one in focus the title drops the
 //        "Claude" prefix ("<project> · Terminal 1").
